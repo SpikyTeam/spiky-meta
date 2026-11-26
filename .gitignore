@@ -1,0 +1,4 @@
+meta/
+# the generator's download cache: reused between runs, never published
+caches/
+# the tls patches in workflows/meta.yml are applied to a fresh checkout

@@ -1,0 +1,84 @@
+name: meta
+
+# Regenerates the launcher metadata (meta/index.json and meta/v1/**).
+#
+# The generator downloads a few hundred megabytes of manifests and jars, mostly
+# from hosts that answer IPv6 records while some runners are not comfortable
+# with them. It caches everything it downloads, so a partial run is resumed by
+# the next one; the retries keep a single stalled socket from costing a day.
+on:
+  workflow_dispatch:
+  schedule:
+    # the slot the old self-hosted timer used
+    - cron: "17 4 * * *"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: meta
+  cancel-in-progress: false
+
+jobs:
+  meta:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/checkout@v4
+        with:
+          repository: PrismLauncher/meta
+          path: .upstream
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install the generator
+        run: pip install poetry && poetry -C .upstream install --no-root --no-interaction
+
+      - name: Restore the download cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            caches
+            upstream
+            launcher
+          key: meta-run-${{ github.run_id }}
+          restore-keys: meta-run-
+
+      - name: Generate
+        working-directory: .upstream
+        env:
+          META_CACHE_DIR: ${{ github.workspace }}/caches
+          META_UPSTREAM_DIR: ${{ github.workspace }}/upstream
+          META_LAUNCHER_DIR: ${{ github.workspace }}/launcher
+          DEPLOY_TO_GIT: "false"
+        run: |
+          # update.sh expects both trees to be git repos
+          for d in "$META_UPSTREAM_DIR" "$META_LAUNCHER_DIR"; do
+            mkdir -p "$d"
+            git -C "$d" init --quiet
+          done
+          attempt=1
+          until poetry run ./update.sh; do
+            if [ "$attempt" -ge 5 ]; then
+              echo "meta generation failed after $attempt attempts" >&2
+              exit 1
+            fi
+            attempt=$((attempt + 1))
+            echo "attempt $attempt, retrying in 15s (progress is cached)" >&2
+            sleep 15
+          done
+
+      - name: Publish
+        run: |
+          rm -rf meta
+          rsync -a --exclude .git launcher/ meta/
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A meta
+          git diff --cached --quiet && echo "meta unchanged" && exit 0
+          git commit -m "meta: $(date -u +%F)"
+          git push
