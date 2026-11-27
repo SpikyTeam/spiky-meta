@@ -1,4 +1,4 @@
-name: meta
+﻿name: meta
 
 # Regenerates the launcher metadata (meta/index.json and meta/v1/**).
 #
@@ -80,5 +80,23 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A meta
           git diff --cached --quiet && echo "meta unchanged" && exit 0
+          git commit -m "meta: $(date -u +%F)"
+          git push
+
+      # the staging repository packs this tree into the meta-v1.zip the site
+      # downloads, so hand the metadata over whenever it actually changed
+      - name: Hand over to spiky-meta-staging
+        env:
+          GH_TOKEN: ${{ secrets.PUBLISH_TOKEN }}
+        run: |
+          d=$(mktemp -d)
+          git clone --quiet --depth 1 "https://x-access-token:$GH_TOKEN@github.com/SpikyTeam/spiky-meta-staging.git" "$d"
+          rm -rf "$d/meta"
+          cp -a meta "$d/meta"
+          cd "$d"
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git add -A meta
+          git diff --cached --quiet && echo "staging already current" && exit 0
           git commit -m "meta: $(date -u +%F)"
           git push
